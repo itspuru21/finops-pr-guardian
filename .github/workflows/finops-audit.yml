@@ -2,9 +2,6 @@ name: AWS FinOps Audit
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - dev
   schedule:
     - cron: "0 9 * * 1" # Every Monday at 9:00 AM UTC
 
@@ -19,7 +16,7 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        
+
       - name: Debug OIDC Claims
         run: |
           TOKEN=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq -r '.value')
