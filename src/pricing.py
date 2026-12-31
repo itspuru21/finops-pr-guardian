@@ -1,0 +1,50 @@
+import json
+from functools import lru_cache
+import boto3
+from botocore.exceptions import ClientError
+
+# Fallback rates (USD per GB-month) used only if Pricing API is unreachable
+FALLBACK_EBS_RATES = {
+    "gp3": 0.08,
+    "gp2": 0.10,
+    "io1": 0.125,
+    "io2": 0.125,
+    "st1": 0.045,
+    "sc1": 0.015,
+    "standard": 0.05,
+}
+
+
+@lru_cache(maxsize=64)
+def get_live_ebs_price(region: str, volume_type: str) -> tuple[float, str]:
+    """
+    Fetch the live On-Demand USD/GB-month price for an EBS volume type in a specific region.
+    Returns: (price_per_gb, source) where source is 'live' or 'fallback'.
+    """
+    # AWS Pricing API endpoints are hosted in us-east-1, eu-central-1, and ap-south-1
+    pricing_client = boto3.client("pricing", region_name="ap-south-1")
+
+    try:
+        response = pricing_client.get_products(
+            ServiceCode="AmazonEC2",
+            Filters=[
+                {"Type": "TERM_MATCH", "Field": "productFamily", "Value": "Storage"},
+                {"Type": "TERM_MATCH", "Field": "regionCode", "Value": region},
+                {"Type": "TERM_MATCH", "Field": "volumeApiName", "Value": volume_type},
+            ],
+            MaxResults=1,
+        )
+
+        price_list = response.get("PriceList", [])
+        if price_list:
+            product_data = json.loads(price_list[0])
+            on_demand_terms = product_data.get("terms", {}).get("OnDemand", {})
+            for term in on_demand_terms.values():
+                for dimension in term.get("priceDimensions", {}).values():
+                    usd_price = float(dimension["pricePerUnit"]["USD"])
+                    return usd_price, "live"
+
+    except (ClientError, KeyError, ValueError) as exc:
+        print(f"[warn] Live pricing lookup failed for {volume_type} in {region}: {exc}")
+
+    return FALLBACK_EBS_RATES.get(volume_type, 0.08), "fallback"

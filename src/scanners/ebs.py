@@ -1,16 +1,6 @@
 import boto3
 from datetime import datetime, timezone
-
-# Approximate monthly USD cost per GB by EBS volume type (baseline rates)
-EBS_COST_PER_GB = {
-    "gp3": 0.08,
-    "gp2": 0.10,
-    "io1": 0.125,
-    "io2": 0.125,
-    "st1": 0.045,
-    "sc1": 0.015,
-    "standard": 0.05,
-}
+from src.pricing import get_live_ebs_price
 
 
 def get_volume_name(tags: list | None) -> str:
@@ -23,11 +13,20 @@ def get_volume_name(tags: list | None) -> str:
     return "Unnamed"
 
 
-def scan_unattached_ebs(region: str | None = None) -> list[dict]:
-    """Scan AWS for unattached ('available') EBS volumes and estimate monthly waste."""
-    ec2 = boto3.client("ec2", region_name=region)
+def format_age(create_time: datetime, now: datetime) -> str:
+    """Format duration down to days, hours, and minutes (e.g., '3d 4h 12m')."""
+    total_minutes = int((now - create_time).total_seconds() // 60)
+    days, remainder = divmod(total_minutes, 1440)  # 1440 mins in a day
+    hours, minutes = divmod(remainder, 60)
+    return f"{days}d {hours}h {minutes}m"
 
-    # Filter directly on the AWS side so we only pull unattached volumes
+
+def scan_unattached_ebs(region: str | None = None) -> list[dict]:
+    """Scan AWS for unattached ('available') EBS volumes with live regional pricing."""
+    session = boto3.session.Session(region_name=region)
+    active_region = session.region_name
+    ec2 = session.client("ec2")
+
     response = ec2.describe_volumes(
         Filters=[{"Name": "status", "Values": ["available"]}]
     )
@@ -40,17 +39,25 @@ def scan_unattached_ebs(region: str | None = None) -> list[dict]:
         vol_type = vol["VolumeType"]
         size_gb = vol["Size"]
         create_time = vol["CreateTime"]
-        age_days = (now - create_time).days
+
+        created_str = create_time.strftime("%Y-%m-%d %H:%M UTC")
+        age_str = format_age(create_time, now)
         name = get_volume_name(vol.get("Tags"))
 
-        rate = EBS_COST_PER_GB.get(vol_type, 0.08)
-        monthly_cost = round(size_gb * rate, 2)
+        rate, price_source = get_live_ebs_price(active_region, vol_type)
+        monthly_cost = round(size_gb * rate, 4)
 
         findings.append({
             "resource_type": "EBS Volume",
             "resource_id": vol_id,
             "name": name,
-            "details": f"{size_gb} GB ({vol_type}), age: {age_days}d",
+            "region": active_region,
+            "volume_type": vol_type,
+            "size_gb": size_gb,
+            "created_at": created_str,
+            "age": age_str,
+            "rate_per_gb_usd": rate,
+            "price_source": price_source,
             "monthly_waste_usd": monthly_cost,
         })
 
