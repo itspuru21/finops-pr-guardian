@@ -1,0 +1,31 @@
+name: AWS FinOps Audit
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 9 * * 1" # Every Monday at 9:00 AM UTC
+
+permissions:
+  id-token: write       # Required for AWS OIDC federation
+  contents: write       # Required to create the finops branch & commit report
+  pull-requests: write  # Required to open the Pull Request
+
+jobs:
+  finops-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Run FinOps PR Guardian
+        uses: ./
+        with:
+          cpu_threshold: "5.0"
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          base_branch: "dev"

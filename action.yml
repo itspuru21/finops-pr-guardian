@@ -1,0 +1,19 @@
+name: "FinOps PR Guardian"
+description: "Scans AWS for idle EBS volumes, unassociated Elastic IPs, and zombie EC2 instances, then opens a Pull Request with a live-priced cost report."
+
+inputs:
+  cpu_threshold:
+    description: "Average 7-day CPU % below which an EC2 instance is flagged as a zombie"
+    required: false
+    default: "5.0"
+  github_token:
+    description: "GitHub token with contents:write and pull-requests:write permissions"
+    required: true
+  base_branch:
+    description: "Target branch for the FinOps Pull Request"
+    required: false
+    default: "dev"
+
+runs:
+  using: "docker"
+  image: "Dockerfile"
