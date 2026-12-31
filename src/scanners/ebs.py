@@ -1,6 +1,7 @@
 import boto3
 from datetime import datetime, timezone
 from src.pricing import get_live_ebs_price
+from src.time_utils import format_regional_time, format_age
 
 
 def get_volume_name(tags: list | None) -> str:
@@ -11,14 +12,6 @@ def get_volume_name(tags: list | None) -> str:
         if tag.get("Key") == "Name":
             return tag.get("Value", "Unnamed")
     return "Unnamed"
-
-
-def format_age(create_time: datetime, now: datetime) -> str:
-    """Format duration down to days, hours, and minutes (e.g., '3d 4h 12m')."""
-    total_minutes = int((now - create_time).total_seconds() // 60)
-    days, remainder = divmod(total_minutes, 1440)  # 1440 mins in a day
-    hours, minutes = divmod(remainder, 60)
-    return f"{days}d {hours}h {minutes}m"
 
 
 def scan_unattached_ebs(region: str | None = None) -> list[dict]:
@@ -40,7 +33,7 @@ def scan_unattached_ebs(region: str | None = None) -> list[dict]:
         size_gb = vol["Size"]
         create_time = vol["CreateTime"]
 
-        created_str = create_time.strftime("%Y-%m-%d %H:%M UTC")
+        created_str = format_regional_time(create_time, active_region)
         age_str = format_age(create_time, now)
         name = get_volume_name(vol.get("Tags"))
 
