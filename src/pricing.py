@@ -3,6 +3,8 @@ from functools import lru_cache
 import boto3
 from botocore.exceptions import ClientError
 
+# EBS Volumes Section
+
 # Fallback rates (USD per GB-month) used only if Pricing API is unreachable
 FALLBACK_EBS_RATES = {
     "gp3": 0.08,
@@ -48,3 +50,44 @@ def get_live_ebs_price(region: str, volume_type: str) -> tuple[float, str]:
         print(f"[warn] Live pricing lookup failed for {volume_type} in {region}: {exc}")
 
     return FALLBACK_EBS_RATES.get(volume_type, 0.08), "fallback"
+
+
+# EIP Section
+
+HOURS_PER_MONTH = 730
+FALLBACK_EIP_HOURLY_USD = 0.005
+
+@lru_cache(maxsize=64)
+def get_live_eip_price(region: str) -> tuple[float, str]:
+    """
+    Fetch the live hourly USD price for an idle Elastic IP (Public IPv4) in a region.
+    Returns: (hourly_rate_usd, source) where source is 'live' or 'fallback'.
+    """
+    pricing_client = boto3.client("pricing", region_name="ap-south-1")
+
+    try:
+        response = pricing_client.get_products(
+            ServiceCode="AmazonVPC",
+            Filters=[
+                {"Type": "TERM_MATCH", "Field": "productFamily", "Value": "IP Address"},
+                {"Type": "TERM_MATCH", "Field": "regionCode", "Value": region},
+            ],
+            MaxResults=10,
+        )
+
+        for item in response.get("PriceList", []):
+            product_data = json.loads(item)
+            attrs = product_data.get("product", {}).get("attributes", {})
+            # Match the Idle Public IPv4 meter
+            if "IdleAddress" in attrs.get("usagetype", ""):
+                on_demand_terms = product_data.get("terms", {}).get("OnDemand", {})
+                for term in on_demand_terms.values():
+                    for dimension in term.get("priceDimensions", {}).values():
+                        usd_price = float(dimension["pricePerUnit"]["USD"])
+                        if usd_price > 0:
+                            return usd_price, "live"
+
+    except (ClientError, KeyError, ValueError) as exc:
+        print(f"[warn] Live EIP pricing lookup failed in {region}: {exc}")
+
+    return FALLBACK_EIP_HOURLY_USD, "fallback"
