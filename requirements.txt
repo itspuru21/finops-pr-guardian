@@ -2,3 +2,4 @@ boto3
 python-hcl2
 PyGithub
 tabulate
+tzdata
