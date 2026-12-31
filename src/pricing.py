@@ -91,3 +91,45 @@ def get_live_eip_price(region: str) -> tuple[float, str]:
         print(f"[warn] Live EIP pricing lookup failed in {region}: {exc}")
 
     return FALLBACK_EIP_HOURLY_USD, "fallback"
+
+
+# EC2 Section
+
+@lru_cache(maxsize=128)
+def get_live_ec2_price(
+    region: str, instance_type: str, operating_system: str = "Linux"
+) -> tuple[float, str]:
+    """
+    Fetch the live On-Demand hourly USD price for an EC2 instance type in a region.
+    Returns: (hourly_rate_usd, source) where source is 'live' or 'fallback'.
+    """
+    pricing_client = boto3.client("pricing", region_name="ap-south-1")
+
+    try:
+        response = pricing_client.get_products(
+            ServiceCode="AmazonEC2",
+            Filters=[
+                {"Type": "TERM_MATCH", "Field": "regionCode", "Value": region},
+                {"Type": "TERM_MATCH", "Field": "instanceType", "Value": instance_type},
+                {"Type": "TERM_MATCH", "Field": "operatingSystem", "Value": operating_system},
+                {"Type": "TERM_MATCH", "Field": "tenancy", "Value": "Shared"},
+                {"Type": "TERM_MATCH", "Field": "preInstalledSw", "Value": "NA"},
+                {"Type": "TERM_MATCH", "Field": "capacitystatus", "Value": "Used"},
+            ],
+            MaxResults=1,
+        )
+
+        price_list = response.get("PriceList", [])
+        if price_list:
+            product_data = json.loads(price_list[0])
+            on_demand_terms = product_data.get("terms", {}).get("OnDemand", {})
+            for term in on_demand_terms.values():
+                for dimension in term.get("priceDimensions", {}).values():
+                    usd_price = float(dimension["pricePerUnit"]["USD"])
+                    if usd_price > 0:
+                        return usd_price, "live"
+
+    except (ClientError, KeyError, ValueError) as exc:
+        print(f"[warn] Live EC2 pricing lookup failed for {instance_type} in {region}: {exc}")
+
+    return 0.0, "fallback"
